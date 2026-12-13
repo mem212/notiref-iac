@@ -1,0 +1,12 @@
+# Only root may reach the EC2 metadata service (and so the instance role credentials).
+# The PHP pools (notiref-prod, notiref-dev), Nginx and PostgreSQL cannot obtain AWS credentials:
+# a compromised DEVELOPMENT application cannot read PRODUCTION secrets from Parameter Store.
+table inet notiref_imds
+delete table inet notiref_imds
+table inet notiref_imds {
+    chain output {
+        type filter hook output priority filter; policy accept;
+        ip daddr 169.254.169.254 meta skuid != 0 counter reject
+        ip6 daddr fd00:ec2::254 meta skuid != 0 counter reject
+    }
+}

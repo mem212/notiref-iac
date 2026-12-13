@@ -1,0 +1,10 @@
+# Never commit secrets: origin certificate keys, .env files, local AWS material.
+*.pem
+*.key
+*.p12
+.env
+.env.*
+.DS_Store
+
+# Cloudflare Origin certificate files used by deploy.sh
+secrets/

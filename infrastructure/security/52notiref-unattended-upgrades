@@ -1,0 +1,14 @@
+// /etc/apt/apt.conf.d/52notiref-unattended-upgrades - managed by NotiRef provisioning.
+// Ubuntu security pockets (from 50unattended-upgrades) plus the PHP and PostgreSQL repositories,
+// so OpenSSL, Nginx, PHP and PostgreSQL patch releases are installed automatically.
+Unattended-Upgrade::Origins-Pattern {
+    "origin=LP-PPA-ondrej-php,archive=${distro_codename}";
+    "origin=apt.postgresql.org,archive=${distro_codename}-pgdg";
+};
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "true";
+Unattended-Upgrade::Remove-Unused-Dependencies "true";
+// Controlled reboot when a patch needs one (kernel, libc, OpenSSL), at a fixed quiet hour (UTC).
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-WithUsers "true";
+Unattended-Upgrade::Automatic-Reboot-Time "__AUTO_REBOOT_TIME__";
+Dpkg::Options { "--force-confdef"; "--force-confold"; };

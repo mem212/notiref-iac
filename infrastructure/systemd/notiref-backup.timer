@@ -1,0 +1,10 @@
+[Unit]
+Description=NotiRef - daily database backups
+
+[Timer]
+OnCalendar=__BACKUP_SCHEDULE__
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

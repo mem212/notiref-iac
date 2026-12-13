@@ -1,0 +1,12 @@
+[Unit]
+Description=NotiRef - restrict the EC2 metadata service to root
+After=nftables.service
+Before=php__PHP_VERSION__-fpm.service nginx.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /opt/notiref/security/imds-guard.nft
+
+[Install]
+WantedBy=multi-user.target

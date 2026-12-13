@@ -1,0 +1,7 @@
+# Checkov settings for infrastructure/main.yaml. Each skipped check is a deliberate trade-off.
+# Run: scripts/local/validate.sh
+framework: [cloudformation]
+skip-check:
+  - CKV_AWS_18   # S3 access logging: a second bucket and per-request cost for a backup-only bucket
+  - CKV_AWS_21   # S3 versioning: off to keep the bucket simple and cheap; dumps are dated files that expire
+  - CKV_AWS_26   # SNS encryption: CloudWatch alarms cannot publish to an aws/sns-encrypted topic; alerts carry no secrets

@@ -1,0 +1,10 @@
+[Unit]
+Description=NotiRef - PostgreSQL backup to S3
+After=postgresql.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/notiref/bin/backup-db.sh all
+Nice=10
+IOSchedulingClass=idle

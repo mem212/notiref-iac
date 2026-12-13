@@ -1,0 +1,310 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  NotiRef.app - one EC2 host (Nginx, PHP-FPM, PostgreSQL 18) in the default VPC, serving the
+  PRODUCTION and DEVELOPMENT Laravel APIs behind Cloudflare. Deployed by ./deploy.sh.
+  Expected cost about $11/month (t4g.micro); every other resource here is free or cents.
+
+# CloudFormation names may only contain letters and digits, hence PascalCase
+# (EC2_INSTANCE_TYPE -> Ec2InstanceType).
+
+Parameters:
+  Ec2InstanceType:
+    Type: String
+    Default: t4g.micro
+    AllowedValues: [t4g.micro, t4g.small, t4g.medium]
+    Description: Graviton burstable types only (a typo cannot start an expensive instance).
+  AmiId:
+    Type: AWS::EC2::Image::Id
+    Description: Ubuntu 24.04 ARM64 - resolved by deploy-stack.sh at creation, then kept.
+  Ec2KeyPair:
+    Type: AWS::EC2::KeyPair::KeyName
+    Description: SSH key pair (created by deploy.sh as "notiref" if it does not exist).
+  SshAllowedCidr:
+    Type: String
+    Default: ""
+    AllowedPattern: "^$|^[0-9.]+/[0-9]+$"
+    Description: >-
+      Optional extra source for SSH (e.g. your office IP/32). Empty = SSH only from a CloudShell
+      VPC environment that uses the notiref-cloudshell security group.
+  RootVolumeSize:
+    Type: Number
+    Default: 15
+    MinValue: 10
+    MaxValue: 50
+    Description: Disk in GB (system, code, PostgreSQL, local backups). Can grow, never shrink.
+  ProductionApiDomain:
+    Type: String
+    Default: srv.notiref.app
+    AllowedPattern: "^[a-z0-9.-]+$"
+  DevelopmentApiDomain:
+    Type: String
+    Default: srv-dev.notiref.app
+    AllowedPattern: "^[a-z0-9.-]+$"
+  SsmParameterPrefix:
+    Type: String
+    Default: /NOTIREF
+    AllowedPattern: "^/[A-Z0-9_]+$"
+  AdminEmail:
+    Type: String
+    AllowedPattern: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"
+    Description: Receives the alarm, backup-failure and budget e-mails.
+  BackupRetentionDays:
+    Type: Number
+    Default: 7
+    MinValue: 1
+    MaxValue: 90
+  BudgetMonthlyUsd:
+    Type: Number
+    Default: 20
+    MinValue: 1
+    Description: Monthly budget for the whole account (e-mail at 80% and 100%).
+  BudgetStopPercent:
+    Type: Number
+    Default: 150
+    MinValue: 0
+    MaxValue: 1000
+    Description: Stop the instance automatically at this % of the budget (0 = never).
+
+Conditions:
+  HasBudgetStop: !Not [!Equals [!Ref BudgetStopPercent, 0]]
+  HasSshCidr: !Not [!Equals [!Ref SshAllowedCidr, ""]]
+
+Resources:
+  # Attach this group to a CloudShell VPC environment (CloudShell -> Actions -> Create VPC
+  # environment: default VPC, any subnet, this group). AWS publishes no IP range for CloudShell,
+  # so this is how "SSH from CloudShell only" is enforced. No inbound rules of its own.
+  CloudShellSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: notiref-cloudshell
+      GroupDescription: NotiRef - CloudShell VPC environment allowed to SSH into the server
+      Tags: [{ Key: Name, Value: notiref-cloudshell }]
+
+  # SSH from CloudShell only (plus SshAllowedCidr if set), HTTPS from anywhere
+  # (Nginx itself only answers Cloudflare's ranges).
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: NotiRef API host - SSH from CloudShell, HTTPS
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 22, ToPort: 22, SourceSecurityGroupId: !GetAtt CloudShellSecurityGroup.GroupId, Description: SSH from CloudShell }
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0, Description: HTTPS }
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIpv6: "::/0", Description: HTTPS }
+      Tags: [{ Key: Name, Value: notiref }]
+
+  # Optional extra SSH source (SshAllowedCidr), only when it is set.
+  SshExtraIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasSshCidr
+    Properties:
+      GroupId: !GetAtt SecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 22
+      ToPort: 22
+      CidrIp: !Ref SshAllowedCidr
+      Description: SSH (extra source)
+
+  # Database dumps (backups/) and the configuration bundle (deploy/). Kept if the stack is deleted.
+  Bucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - { Id: backups, Status: Enabled, Prefix: backups/, ExpirationInDays: !Ref BackupRetentionDays }
+          - { Id: deploy-files, Status: Enabled, Prefix: deploy/history/, ExpirationInDays: 30 }
+          - { Id: uploads, Status: Enabled, AbortIncompleteMultipartUpload: { DaysAfterInitiation: 1 } }
+
+  # E-mail alerts (free up to 1,000 e-mails a month). Confirm the subscription e-mail once.
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: notiref-alerts
+      Subscription: [{ Protocol: email, Endpoint: !Ref AdminEmail }]
+
+  # Settings the server reads when it is configured (no secrets).
+  StackConfig:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub ${SsmParameterPrefix}/STACK/CONFIG
+      Type: String
+      Value: !Sub '{"AWS_REGION":"${AWS::Region}","SSM_PARAMETER_PREFIX":"${SsmParameterPrefix}","BACKUP_BUCKET":"${Bucket}","ALERT_TOPIC_ARN":"${AlertTopic}","PRODUCTION_API_DOMAIN":"${ProductionApiDomain}","DEVELOPMENT_API_DOMAIN":"${DevelopmentApiDomain}"}'
+
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: sts:AssumeRole }
+      ManagedPolicyArns:
+        # SSM agent: lets deploy.sh configure the server without opening anything else.
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: notiref
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [ssm:GetParameter, ssm:GetParameters, ssm:GetParametersByPath]
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SsmParameterPrefix}/*
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub ${Bucket.Arn}/*
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt Bucket.Arn
+              - Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref AlertTopic
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  Instance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: !Ref Ec2InstanceType
+      KeyName: !Ref Ec2KeyPair
+      IamInstanceProfile: !Ref InstanceProfile
+      SecurityGroupIds: [!GetAtt SecurityGroup.GroupId]
+      CreditSpecification: { CPUCredits: standard } # never bills extra CPU credits
+      MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1 }
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs: { VolumeType: gp3, VolumeSize: !Ref RootVolumeSize, Encrypted: true, DeleteOnTermination: true }
+      # Downloads and runs the configuration on first boot (deploy.sh also runs it through SSM).
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          exec >>/var/log/notiref-bootstrap.log 2>&1
+          for i in $(seq 1 60); do curl -fsS -o /dev/null https://s3.${AWS::Region}.amazonaws.com && break; sleep 10; done
+          command -v aws >/dev/null || snap install aws-cli --classic
+          export PATH=/snap/bin:$PATH
+          mkdir -p /etc/notiref
+          echo "${SsmParameterPrefix}/STACK/CONFIG" > /etc/notiref/stack-config-parameter
+          echo "${AWS::Region}" > /etc/notiref/region
+          if aws s3 cp --only-show-errors s3://${Bucket}/deploy/bundle-current.tar.gz /root/bundle.tar.gz; then
+            rm -rf /opt/notiref && mkdir -p /opt/notiref && tar -xzf /root/bundle.tar.gz -C /opt/notiref
+            /opt/notiref/bin/provision.sh
+          fi
+      Tags: [{ Key: Name, Value: notiref }]
+
+  # Fixed public address for the Cloudflare DNS records.
+  ElasticIp:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      InstanceId: !Ref Instance
+      Tags: [{ Key: Name, Value: notiref }]
+
+  # The 3 basic alarms (EC2 metrics are free; the first 10 alarms are free).
+  AlarmCpu:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: CPU above 85% for 15 minutes
+      Namespace: AWS/EC2
+      MetricName: CPUUtilization
+      Dimensions: [{ Name: InstanceId, Value: !Ref Instance }]
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 85
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref AlertTopic]
+
+  AlarmSystemCheck:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: AWS hardware problem - the instance is moved to healthy hardware automatically
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed_System
+      Dimensions: [{ Name: InstanceId, Value: !Ref Instance }]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Sub "arn:${AWS::Partition}:automate:${AWS::Region}:ec2:recover", !Ref AlertTopic]
+
+  AlarmInstanceCheck:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Instance not responding for 5 minutes - it is rebooted automatically
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed_Instance
+      Dimensions: [{ Name: InstanceId, Value: !Ref Instance }]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 5
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Sub "arn:${AWS::Partition}:automate:${AWS::Region}:ec2:reboot", !Ref AlertTopic]
+
+  # Budget (free): e-mails, then stops the instance if spend runs away.
+  Budget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: notiref-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit: { Amount: !Ref BudgetMonthlyUsd, Unit: USD }
+      NotificationsWithSubscribers:
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AdminEmail }]
+        - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 100, ThresholdType: PERCENTAGE }
+          Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref AdminEmail }]
+
+  BudgetStopRole:
+    Type: AWS::IAM::Role
+    Condition: HasBudgetStop
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: budgets.amazonaws.com }, Action: sts:AssumeRole }
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AWSBudgetsActions_RolePolicyForResourceAdministrationWithSSM
+
+  BudgetStop:
+    Type: AWS::Budgets::BudgetsAction
+    Condition: HasBudgetStop
+    Properties:
+      BudgetName: !Ref Budget
+      NotificationType: ACTUAL
+      ActionType: RUN_SSM_DOCUMENTS
+      ActionThreshold: { Type: PERCENTAGE, Value: !Ref BudgetStopPercent }
+      ApprovalModel: AUTOMATIC
+      ExecutionRoleArn: !GetAtt BudgetStopRole.Arn
+      Definition:
+        SsmActionDefinition:
+          Subtype: STOP_EC2_INSTANCES
+          Region: !Ref AWS::Region
+          InstanceIds: [!Ref Instance]
+      Subscribers: [{ Type: EMAIL, Address: !Ref AdminEmail }]
+
+Outputs:
+  Ec2InstanceId:
+    Value: !Ref Instance
+  Ec2ElasticIp:
+    Description: Target of the two proxied Cloudflare A records
+    Value: !Ref ElasticIp
+  Ec2PrivateIp:
+    Description: Address to SSH to from the CloudShell VPC environment
+    Value: !GetAtt Instance.PrivateIp
+  CloudShellSecurityGroupId:
+    Value: !GetAtt CloudShellSecurityGroup.GroupId
+  BackupBucketName:
+    Value: !Ref Bucket
+  SecurityGroupId:
+    Value: !GetAtt SecurityGroup.GroupId

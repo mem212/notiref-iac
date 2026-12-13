@@ -1,0 +1,29 @@
+# NotiRef settings - the only file to edit. Read by ./deploy.sh (KEY=VALUE, no secrets: committed).
+
+# ---- Required once
+AdminEmail=elmasaoudimahdi@gmail.com
+
+# ---- Cloudflare Origin certificate files (git-ignored). Until they exist the server uses a
+# temporary certificate and Cloudflare answers 526.
+ORIGIN_CERT_FILE=secrets/origin.pem
+ORIGIN_KEY_FILE=secrets/origin-key.pem
+
+# ---- AWS
+AwsRegion=us-east-1
+Ec2InstanceType=t4g.micro
+RootVolumeSize=15
+ProductionApiDomain=srv.notiref.app
+DevelopmentApiDomain=srv-dev.notiref.app
+SsmParameterPrefix=/NOTIREF
+BackupRetentionDays=7
+
+# ---- SSH. Key pair: created by deploy.sh if missing (private key saved in secrets/, git-ignored).
+# SSH is allowed only from a CloudShell VPC environment using the notiref-cloudshell security
+# group (see README). SshAllowedCidr: optional extra source, e.g. 203.0.113.10/32. Empty = none.
+Ec2KeyPair=notiref
+SshAllowedCidr=
+
+# ---- Cost guard (whole account): e-mails at 80% / 100% of the budget, EC2 stopped at
+# BudgetStopPercent of it (0 = never). Expected spend: about $11/month.
+BudgetMonthlyUsd=20
+BudgetStopPercent=150
