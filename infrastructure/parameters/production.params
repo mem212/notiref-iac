@@ -30,3 +30,6 @@ BudgetMonthlyUsd=20
 BudgetStopPercent=150
 CreateGithubOidcProvider=true
 AdminGithubRepo=mem212/notiref-admin
+# OIDC subject GitHub issues for that repo (immutable: owner and repo ids). Empty = repo:<AdminGithubRepo>.
+# Check: gh api repos/mem212/notiref-admin/actions/oidc/customization/sub --jq .sub_claim_prefix
+AdminGithubSubjectPrefix=repo:mem212@8633209/notiref-admin@1318971236

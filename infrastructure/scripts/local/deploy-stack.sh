@@ -59,7 +59,8 @@ params=$(mktemp)
 trap 'rm -f "$params"' EXIT
 {
   for k in Ec2InstanceType RootVolumeSize ProductionApiDomain DevelopmentApiDomain AdminDomain SsmParameterPrefix \
-    BackupRetentionDays BudgetMonthlyUsd BudgetStopPercent CreateGithubOidcProvider AdminGithubRepo; do
+    BackupRetentionDays BudgetMonthlyUsd BudgetStopPercent CreateGithubOidcProvider AdminGithubRepo \
+    AdminGithubSubjectPrefix; do
     jq -n --arg k "$k" --arg v "$(param "$k")" '{ParameterKey: $k, ParameterValue: $v}'
   done
   jq -n --arg v "$KEY_NAME" '{ParameterKey: "Ec2KeyPair", ParameterValue: $v}'

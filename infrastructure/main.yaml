@@ -81,11 +81,20 @@ Parameters:
     Default: mem212/notiref-admin
     AllowedPattern: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
     Description: GitHub repository (owner/name) whose "production" environment may deploy the admin app.
+  AdminGithubSubjectPrefix:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(repo:[A-Za-z0-9_.@-]+/[A-Za-z0-9_.@-]+)?$"
+    Description: >-
+      OIDC "sub" prefix GitHub issues for that repository, when it uses immutable subjects
+      (gh api repos/<owner>/<name>/actions/oidc/customization/sub -> sub_claim_prefix, e.g.
+      repo:owner@123/name@456). Empty = repo:<AdminGithubRepo>.
 
 Conditions:
   HasBudgetStop: !Not [!Equals [!Ref BudgetStopPercent, 0]]
   HasSshCidr: !Not [!Equals [!Ref SshAllowedCidr, ""]]
   CreateGithubOidc: !Equals [!Ref CreateGithubOidcProvider, "true"]
+  HasAdminGithubSubjectPrefix: !Not [!Equals [!Ref AdminGithubSubjectPrefix, ""]]
 
 Resources:
   # Attach this group to a CloudShell VPC environment (CloudShell -> Actions -> Create VPC
@@ -338,7 +347,10 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
-                token.actions.githubusercontent.com:sub: !Sub repo:${AdminGithubRepo}:environment:production
+                token.actions.githubusercontent.com:sub: !If
+                  - HasAdminGithubSubjectPrefix
+                  - !Sub ${AdminGithubSubjectPrefix}:environment:production
+                  - !Sub repo:${AdminGithubRepo}:environment:production
       Policies:
         - PolicyName: admin-deploy
           PolicyDocument:
