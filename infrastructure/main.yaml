@@ -40,6 +40,11 @@ Parameters:
     Type: String
     Default: srv-dev.notiref.app
     AllowedPattern: "^[a-z0-9.-]+$"
+  AdminDomain:
+    Type: String
+    Default: admin.notiref.app
+    AllowedPattern: "^[a-z0-9.-]+$"
+    Description: Admin app (notiref-admin), served from /var/www/admin.
   SsmParameterPrefix:
     Type: String
     Default: /NOTIREF
@@ -64,10 +69,23 @@ Parameters:
     MinValue: 0
     MaxValue: 1000
     Description: Stop the instance automatically at this % of the budget (0 = never).
+  CreateGithubOidcProvider:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      Create the GitHub Actions OIDC provider (one per account). "false" if the account already
+      has token.actions.githubusercontent.com: the deploy role then trusts the existing one.
+  AdminGithubRepo:
+    Type: String
+    Default: mem212/notiref-admin
+    AllowedPattern: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+    Description: GitHub repository (owner/name) whose "production" environment may deploy the admin app.
 
 Conditions:
   HasBudgetStop: !Not [!Equals [!Ref BudgetStopPercent, 0]]
   HasSshCidr: !Not [!Equals [!Ref SshAllowedCidr, ""]]
+  CreateGithubOidc: !Equals [!Ref CreateGithubOidcProvider, "true"]
 
 Resources:
   # Attach this group to a CloudShell VPC environment (CloudShell -> Actions -> Create VPC
@@ -134,7 +152,7 @@ Resources:
     Properties:
       Name: !Sub ${SsmParameterPrefix}/STACK/CONFIG
       Type: String
-      Value: !Sub '{"AWS_REGION":"${AWS::Region}","SSM_PARAMETER_PREFIX":"${SsmParameterPrefix}","BACKUP_BUCKET":"${Bucket}","ALERT_TOPIC_ARN":"${AlertTopic}","PRODUCTION_API_DOMAIN":"${ProductionApiDomain}","DEVELOPMENT_API_DOMAIN":"${DevelopmentApiDomain}"}'
+      Value: !Sub '{"AWS_REGION":"${AWS::Region}","SSM_PARAMETER_PREFIX":"${SsmParameterPrefix}","BACKUP_BUCKET":"${Bucket}","ALERT_TOPIC_ARN":"${AlertTopic}","PRODUCTION_API_DOMAIN":"${ProductionApiDomain}","DEVELOPMENT_API_DOMAIN":"${DevelopmentApiDomain}","ADMIN_DOMAIN":"${AdminDomain}"}'
 
   InstanceRole:
     Type: AWS::IAM::Role
@@ -293,6 +311,58 @@ Resources:
           InstanceIds: [!Ref Instance]
       Subscribers: [{ Type: EMAIL, Address: !Ref AdminEmail }]
 
+  # ---- GitHub Actions deployment of the admin app (notiref-admin): S3 + SSM, no SSH
+  GithubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreateGithubOidc
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  # Only the "production" environment of AdminGithubRepo can assume it. Name generated:
+  # notiref-AdminDeployRole-<suffix> (CAPABILITY_IAM is enough).
+  AdminDeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If
+                - CreateGithubOidc
+                - !Ref GithubOidcProvider
+                - !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub repo:${AdminGithubRepo}:environment:production
+      Policies:
+        - PolicyName: admin-deploy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: Release
+                Effect: Allow
+                Action: [s3:PutObject, s3:DeleteObject]
+                Resource: !Sub ${Bucket.Arn}/deploy/releases/admin/*
+              - Sid: EnvFile
+                Effect: Allow
+                Action: ssm:PutParameter
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SsmParameterPrefix}/ADMIN/ENV
+              - Sid: RunOnInstance
+                Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Instance}
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}::document/AWS-RunShellScript
+              - Sid: ReadResult
+                Effect: Allow
+                Action: ssm:GetCommandInvocation
+                Resource: "*"
+
 Outputs:
   Ec2InstanceId:
     Value: !Ref Instance
@@ -308,3 +378,6 @@ Outputs:
     Value: !Ref Bucket
   SecurityGroupId:
     Value: !GetAtt SecurityGroup.GroupId
+  AdminDeployRoleArn:
+    Description: AWS_ROLE_ARN variable of notiref-admin's GitHub "production" environment
+    Value: !GetAtt AdminDeployRole.Arn

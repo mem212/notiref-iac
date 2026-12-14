@@ -49,7 +49,12 @@ env_resolve() {
       ENV_NAME=development ENV_UPPER=DEVELOPMENT ENV_DIR=dev
       DB_NAME=notiref_dev DB_USER=notiref_user_dev DOMAIN=${DEVELOPMENT_API_DOMAIN:-}
       ;;
-    *) die "environment must be 'production' or 'development' (got '${1:-}')" ;;
+    admin)
+      # Admin app (notiref-admin): its own site, pool and Linux user; uses the production database.
+      ENV_NAME=admin ENV_UPPER=ADMIN ENV_DIR=admin
+      DB_NAME=notiref DB_USER=notiref_user DOMAIN=${ADMIN_DOMAIN:-}
+      ;;
+    *) die "environment must be 'production', 'development' or 'admin' (got '${1:-}')" ;;
   esac
   APP_DIR=/var/www/$ENV_DIR
   APP_USER=notiref-$ENV_DIR

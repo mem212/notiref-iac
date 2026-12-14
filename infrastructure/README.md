@@ -1,12 +1,13 @@
 # NotiRef infrastructure
 
 One EC2 server in AWS (us-east-1) running Nginx, PHP-FPM and PostgreSQL 18 for the two NotiRef
-APIs, behind Cloudflare:
+APIs and the admin app, behind Cloudflare:
 
 | Environment | Domain | Code | Database / user |
 |---|---|---|---|
 | PRODUCTION | `srv.notiref.app` | `/var/www/prod` | `notiref` / `notiref_user` |
 | DEVELOPMENT | `srv-dev.notiref.app` | `/var/www/dev` | `notiref_dev` / `notiref_user_dev` |
+| ADMIN (notiref-admin) | `admin.notiref.app` | `/var/www/admin` | `notiref` / `notiref_user` (production) |
 
 Deployment diagram: [diagrams/notiref-deployment.drawio](diagrams/notiref-deployment.drawio).
 
@@ -28,10 +29,10 @@ again whenever this repository or the settings change: what is already done is s
 
 At the end it prints the server IP and the SSH command (see [SSH](#ssh)). Then, once, in Cloudflare:
 1. **Origin certificate:** SSL/TLS → Origin Server → Create Certificate, hostnames
-   `srv.notiref.app` and `srv-dev.notiref.app`. Save them as `secrets/origin.pem` and
+   `*.notiref.app` and `notiref.app` (covers srv, srv-dev and admin). Save them as `secrets/origin.pem` and
    `secrets/origin-key.pem` (git-ignored) and run `./deploy.sh` again. Until then Cloudflare
    answers 526.
-2. **DNS:** two A records, `srv` and `srv-dev`, pointing to the IP, **Proxied** (orange cloud).
+2. **DNS:** three A records, `srv`, `srv-dev` and `admin`, pointing to the IP, **Proxied** (orange cloud).
    No AAAA records.
 3. **SSL/TLS:** encryption mode **Full (strict)**, Always Use HTTPS on, minimum TLS 1.2.
 
@@ -115,18 +116,33 @@ printf '%s' "$DB_PASSWORD" | sudo /opt/notiref/bin/set-db-password.sh production
 (the password is read from stdin: never on a command line, never logged). What the `.env` must
 contain to match the server:
 
-| | PRODUCTION | DEVELOPMENT |
-|---|---|---|
-| `.env` path | `/var/www/prod/shared/.env` | `/var/www/dev/shared/.env` |
-| owner / mode | `root:notiref-prod` 0640 | `root:notiref-dev` 0640 |
-| `DB_HOST` / `DB_PORT` | `127.0.0.1` / `5432` | `127.0.0.1` / `5432` |
-| `DB_DATABASE` / `DB_USERNAME` | `notiref` / `notiref_user` | `notiref_dev` / `notiref_user_dev` |
-| `APP_URL` | `https://srv.notiref.app` | `https://srv-dev.notiref.app` |
+| | PRODUCTION | DEVELOPMENT | ADMIN |
+|---|---|---|---|
+| `.env` path | `/var/www/prod/shared/.env` | `/var/www/dev/shared/.env` | `/var/www/admin/shared/.env` |
+| owner / mode | `root:notiref-prod` 0640 | `root:notiref-dev` 0640 | `root:notiref-admin` 0640 |
+| `DB_HOST` / `DB_PORT` | `127.0.0.1` / `5432` | `127.0.0.1` / `5432` | `127.0.0.1` / `5432` |
+| `DB_DATABASE` / `DB_USERNAME` | `notiref` / `notiref_user` | `notiref_dev` / `notiref_user_dev` | `notiref` / `notiref_user` |
+| `APP_URL` | `https://srv.notiref.app` | `https://srv-dev.notiref.app` | `https://admin.notiref.app` |
+
+Each app is deployed as a release folder: `/var/www/<dir>/releases/<id>` (code with `vendor/`
+and, for the admin, the built `public/build/`), with `storage` and `.env` linked from
+`/var/www/<dir>/shared`, then the `/var/www/<dir>/current` symlink switched to it. Nginx serves
+`current/public` through the PHP-FPM pool `notiref-<dir>`, which runs as the Linux user
+`notiref-<dir>`. The admin site redirects `/` to `/admin`.
 
 Leave `TRUSTED_PROXIES` empty: Nginx already passes the real client IP (from Cloudflare only).
 
 The only secret this repository stores is Nginx's Cloudflare origin certificate
 (`/NOTIREF/SSL/ORIGIN_CERT`, `/NOTIREF/SSL/ORIGIN_KEY`, SecureString).
+
+## Admin app deployment (GitHub Actions, no SSH)
+
+The stack creates the GitHub OIDC provider (`CreateGithubOidcProvider=true`; set `false` if the
+account already has one) and the role in the output `AdminDeployRoleArn`. Only the `production`
+environment of `AdminGithubRepo` (`mem212/notiref-admin`) can assume it, for one hour, to:
+upload/delete `s3://<bucket>/deploy/releases/admin/*`, write the SSM SecureString
+`/NOTIREF/ADMIN/ENV`, run `AWS-RunShellScript` on this instance only, and read the command result.
+The workflow and its GitHub settings are documented in notiref-admin (`deploy/README.md`).
 
 ## Backups
 

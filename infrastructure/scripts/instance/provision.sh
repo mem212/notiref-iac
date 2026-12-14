@@ -28,18 +28,18 @@ ensure_awscli() {
 }
 
 apt_install() {
-  apt-get install -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+  apt-get -o DPkg::Lock::Timeout=900 install -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
     --no-install-recommends "$@" >/dev/null
 }
 
 # ---------------------------------------------------------------- base system
 base_system() {
-  apt-get update -q >/dev/null
+  apt-get -o DPkg::Lock::Timeout=900 update -q >/dev/null
   apt_install ca-certificates curl gnupg jq acl unzip nftables gettext-base logrotate \
     unattended-upgrades update-notifier-common needrestart software-properties-common
   if [[ ! -f /var/lib/notiref/.first-upgrade-done ]]; then
     log "first run: applying all pending updates"
-    apt-get -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold dist-upgrade >/dev/null
+    apt-get -o DPkg::Lock::Timeout=900 -y -q -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold dist-upgrade >/dev/null
     install -d -m 0750 /var/lib/notiref
     touch /var/lib/notiref/.first-upgrade-done
   fi
@@ -48,7 +48,7 @@ base_system() {
   for p in telnet ftp rsh-client nfs-common rpcbind modemmanager lxd-installer; do
     dpkg -s "$p" >/dev/null 2>&1 && purge+=("$p")
   done
-  if ((${#purge[@]})); then apt-get purge -y -q "${purge[@]}" >/dev/null; log "removed: ${purge[*]}"; fi
+  if ((${#purge[@]})); then apt-get -o DPkg::Lock::Timeout=900 purge -y -q "${purge[@]}" >/dev/null; log "removed: ${purge[*]}"; fi
 }
 
 security_baseline() {
@@ -104,7 +104,7 @@ postgresql() {
   # We create the cluster ourselves (with our settings), not the package.
   install -d -m 0755 /etc/postgresql-common/createcluster.d
   echo "create_main_cluster = false" >/etc/postgresql-common/createcluster.d/notiref.conf
-  apt-get update -q >/dev/null
+  apt-get -o DPkg::Lock::Timeout=900 update -q >/dev/null
   apt_install "postgresql-$PG_VERSION" "postgresql-client-$PG_VERSION" "postgresql-$PG_VERSION-pgvector"
 
   chown postgres:postgres /var/lib/postgresql
@@ -139,7 +139,7 @@ postgresql() {
 php_fpm() {
   if ! grep -rqs "ondrej/php" /etc/apt/sources.list.d/; then
     add-apt-repository -y -n ppa:ondrej/php >/dev/null
-    apt-get update -q >/dev/null
+    apt-get -o DPkg::Lock::Timeout=900 update -q >/dev/null
   fi
   local v=$PHP_VERSION
   apt_install "php$v-fpm" "php$v-cli" "php$v-pgsql" "php$v-mbstring" "php$v-xml" "php$v-curl" \
@@ -150,10 +150,14 @@ php_fpm() {
   install_if_changed "$NOTIREF_HOME/php/notiref.ini" "/etc/php/$v/fpm/conf.d/99-notiref.ini"
   install_if_changed "$NOTIREF_HOME/php/notiref.ini" "/etc/php/$v/cli/conf.d/99-notiref.ini"
   local e
-  for e in production development; do
+  for e in production development admin; do
     env_resolve "$e"
     local max pm
-    if [[ $e == production ]]; then max=$FPM_PRODUCTION_MAX_CHILDREN pm=dynamic; else max=$FPM_DEVELOPMENT_MAX_CHILDREN pm=ondemand; fi
+    case $e in
+      production) max=$FPM_PRODUCTION_MAX_CHILDREN pm=dynamic ;;
+      development) max=$FPM_DEVELOPMENT_MAX_CHILDREN pm=ondemand ;;
+      admin) max=${FPM_ADMIN_MAX_CHILDREN:-2} pm=ondemand ;;
+    esac
     render_template "$NOTIREF_HOME/php/pool.conf.tpl" "/etc/php/$v/fpm/pool.d/notiref-$ENV_DIR.conf" 0644 \
       "ENV=$ENV_UPPER" "DIR=$ENV_DIR" "USER=$APP_USER" "PM=$pm" "MAX_CHILDREN=$max" "MEMORY_LIMIT=$PHP_MEMORY_LIMIT"
   done
@@ -185,7 +189,7 @@ app_layout() {
   install -d -m 0755 /var/www /var/lib/notiref /var/lib/notiref/home
   install -d -m 0711 /var/lib/notiref/tmp
   local e d
-  for e in production development; do
+  for e in production development admin; do
     env_resolve "$e"
     id "$APP_USER" >/dev/null 2>&1 ||
       useradd --system --user-group --home-dir "$APP_HOME" --create-home --shell /usr/sbin/nologin "$APP_USER"
@@ -276,10 +280,12 @@ nginx_config() {
   install_if_changed "$stage/cloudflare.conf" /etc/nginx/notiref/cloudflare.conf
   install_if_changed "$stage/rate-limit.conf" /etc/nginx/notiref/rate-limit.conf
   install_if_changed "$stage/origin-pull.conf" /etc/nginx/notiref/origin-pull.conf
-  for e in production development; do
+  local tpl
+  for e in production development admin; do
     env_resolve "$e"
     [[ -n "$DOMAIN" ]] || die "no domain for $e in the stack settings"
-    render_template "$NOTIREF_HOME/nginx/site.conf.tpl" "/etc/nginx/notiref/sites/$ENV_DIR.conf" 0644 \
+    tpl=site.conf.tpl; [[ $e == admin ]] && tpl=admin-site.conf.tpl
+    render_template "$NOTIREF_HOME/nginx/$tpl" "/etc/nginx/notiref/sites/$ENV_DIR.conf" 0644 \
       "ENV=$ENV_UPPER" "DIR=$ENV_DIR" "DOMAIN=$DOMAIN" "BURST=$NGINX_RATE_BURST"
   done
   rm -f /etc/nginx/sites-enabled/default

@@ -14,6 +14,7 @@ Ec2InstanceType=t4g.micro
 RootVolumeSize=15
 ProductionApiDomain=srv.notiref.app
 DevelopmentApiDomain=srv-dev.notiref.app
+AdminDomain=admin.notiref.app
 SsmParameterPrefix=/NOTIREF
 BackupRetentionDays=7
 
@@ -27,3 +28,5 @@ SshAllowedCidr=
 # BudgetStopPercent of it (0 = never). Expected spend: about $11/month.
 BudgetMonthlyUsd=20
 BudgetStopPercent=150
+CreateGithubOidcProvider=true
+AdminGithubRepo=mem212/notiref-admin

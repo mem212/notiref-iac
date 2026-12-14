@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prints the status of Nginx, PHP-FPM, PostgreSQL and (once deployed) both APIs.
+# Prints the status of Nginx, PHP-FPM, PostgreSQL and (once deployed) both APIs and the admin app.
 #
 #   sudo /opt/notiref/bin/health-check.sh
 source "$(dirname "$0")/lib.sh"
@@ -14,8 +14,9 @@ check() {
 check nginx systemctl is-active --quiet nginx
 check php-fpm systemctl is-active --quiet "$PHP_FPM_SERVICE"
 check postgresql runuser -u postgres -- pg_isready -q -h 127.0.0.1 -p 5432
-for e in production development; do
+for e in production development admin; do
   env_resolve "$e"
-  if [[ -L "$APP_DIR/current" ]]; then check "api-$e" app_healthy "$e"; else show "api-$e" "not deployed yet"; fi
+  name=api-$e; [[ $e == admin ]] && name="admin"
+  if [[ -L "$APP_DIR/current" ]]; then check "$name" app_healthy "$e"; else show "$name" "not deployed yet"; fi
 done
 exit $rc

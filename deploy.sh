@@ -60,5 +60,6 @@ SSH (from the CloudShell VPC environment, see infrastructure/README.md "SSH"):
 Cloudflare (manual, once):
   DNS:  A  srv      -> $ip   (Proxied)
         A  srv-dev  -> $ip   (Proxied)
+        A  admin    -> $ip   (Proxied)
   SSL/TLS: Full (strict) · Always Use HTTPS on · Minimum TLS 1.2
 MSG

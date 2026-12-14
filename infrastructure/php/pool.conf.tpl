@@ -1,4 +1,4 @@
-; PHP-FPM pool for the __ENV__ API - its own Linux user, socket, temp dir and file-system jail.
+; PHP-FPM pool for __ENV__ - its own Linux user, socket, temp dir and file-system jail.
 [notiref-__DIR__]
 user = __USER__
 group = __USER__
