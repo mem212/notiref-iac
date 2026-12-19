@@ -1,5 +1,5 @@
 # __ENV__ app: https://__DOMAIN__  ->  /var/www/__DIR__/current/public  ->  PHP-FPM pool notiref-__DIR__
-# Same-origin web app (Laravel + Inertia): no CORS, built assets served by Nginx.
+# Same-origin web app (Laravel + Inertia, dashboard at /): no CORS, built assets served by Nginx.
 server {
     listen 443 ssl http2;
     listen [::]:443 ssl http2;
@@ -17,10 +17,6 @@ server {
 
     access_log /var/log/nginx/__DIR__-access.log notiref;
     error_log /var/log/nginx/__DIR__-error.log warn;
-
-    location = / {
-        return 302 /admin;
-    }
 
     # Vite build output: file names carry a content hash.
     location /build/ {
