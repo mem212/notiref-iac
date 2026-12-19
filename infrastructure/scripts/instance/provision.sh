@@ -6,6 +6,9 @@
 #
 #   sudo /opt/notiref/bin/provision.sh
 source "$(dirname "$0")/lib.sh"
+# apt must not restart running services (needrestart): a deploy never cuts the live sites.
+# The nightly unattended upgrades still restart what needs it.
+export NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive
 require_root
 
 exec 9>/run/lock/notiref-provision.lock
@@ -149,21 +152,28 @@ php_fpm() {
   [[ -f "/etc/php/$v/fpm/pool.d/www.conf" ]] && mv "/etc/php/$v/fpm/pool.d/www.conf" "/etc/php/$v/fpm/pool.d/www.conf.disabled" && CHANGED=1
   install_if_changed "$NOTIREF_HOME/php/notiref.ini" "/etc/php/$v/fpm/conf.d/99-notiref.ini"
   install_if_changed "$NOTIREF_HOME/php/notiref.ini" "/etc/php/$v/cli/conf.d/99-notiref.ini"
+  printf '[global]\n; let running requests finish on a reload\nprocess_control_timeout = 10s\n' >"/tmp/notiref-fpm-global.conf"
+  install_if_changed /tmp/notiref-fpm-global.conf "/etc/php/$v/fpm/pool.d/00-notiref-global.conf"
+  rm -f /tmp/notiref-fpm-global.conf
   local e
-  for e in production development admin; do
+  for e in production development admin admin-dev; do
     env_resolve "$e"
     local max pm
     case $e in
       production) max=$FPM_PRODUCTION_MAX_CHILDREN pm=dynamic ;;
       development) max=$FPM_DEVELOPMENT_MAX_CHILDREN pm=ondemand ;;
       admin) max=${FPM_ADMIN_MAX_CHILDREN:-2} pm=ondemand ;;
+      admin-dev) max=${FPM_ADMIN_DEV_MAX_CHILDREN:-1} pm=ondemand ;;
     esac
     render_template "$NOTIREF_HOME/php/pool.conf.tpl" "/etc/php/$v/fpm/pool.d/notiref-$ENV_DIR.conf" 0644 \
       "ENV=$ENV_UPPER" "DIR=$ENV_DIR" "USER=$APP_USER" "PM=$pm" "MAX_CHILDREN=$max" "MEMORY_LIMIT=$PHP_MEMORY_LIMIT"
   done
   systemctl enable "$PHP_FPM_SERVICE" >/dev/null 2>&1
   "php-fpm$v" -t >/dev/null 2>&1 || die "PHP-FPM configuration test failed"
-  if ((CHANGED)); then systemctl restart "$PHP_FPM_SERVICE"; else systemctl start "$PHP_FPM_SERVICE"; fi
+  # Graceful reload (running requests may finish, up to process_control_timeout): adding or
+  # changing a pool never cuts the other sites.
+  if ! systemctl is-active --quiet "$PHP_FPM_SERVICE"; then systemctl start "$PHP_FPM_SERVICE"
+  elif ((CHANGED)); then systemctl reload "$PHP_FPM_SERVICE"; fi
 }
 
 composer_install() {
@@ -189,7 +199,7 @@ app_layout() {
   install -d -m 0755 /var/www /var/lib/notiref /var/lib/notiref/home
   install -d -m 0711 /var/lib/notiref/tmp
   local e d
-  for e in production development admin; do
+  for e in production development admin admin-dev; do
     env_resolve "$e"
     id "$APP_USER" >/dev/null 2>&1 ||
       useradd --system --user-group --home-dir "$APP_HOME" --create-home --shell /usr/sbin/nologin "$APP_USER"
@@ -281,10 +291,10 @@ nginx_config() {
   install_if_changed "$stage/rate-limit.conf" /etc/nginx/notiref/rate-limit.conf
   install_if_changed "$stage/origin-pull.conf" /etc/nginx/notiref/origin-pull.conf
   local tpl
-  for e in production development admin; do
+  for e in production development admin admin-dev; do
     env_resolve "$e"
     [[ -n "$DOMAIN" ]] || die "no domain for $e in the stack settings"
-    tpl=site.conf.tpl; [[ $e == admin ]] && tpl=admin-site.conf.tpl
+    tpl=site.conf.tpl; [[ $e == admin* ]] && tpl=admin-site.conf.tpl
     render_template "$NOTIREF_HOME/nginx/$tpl" "/etc/nginx/notiref/sites/$ENV_DIR.conf" 0644 \
       "ENV=$ENV_UPPER" "DIR=$ENV_DIR" "DOMAIN=$DOMAIN" "BURST=$NGINX_RATE_BURST"
   done

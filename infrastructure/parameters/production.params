@@ -15,6 +15,7 @@ RootVolumeSize=15
 ProductionApiDomain=srv.notiref.app
 DevelopmentApiDomain=srv-dev.notiref.app
 AdminDomain=admin.notiref.app
+AdminDevDomain=admin-dev.notiref.app
 SsmParameterPrefix=/NOTIREF
 BackupRetentionDays=7
 

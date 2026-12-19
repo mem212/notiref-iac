@@ -8,6 +8,7 @@ APIs and the admin app, behind Cloudflare:
 | PRODUCTION | `srv.notiref.app` | `/var/www/prod` | `notiref` / `notiref_user` |
 | DEVELOPMENT | `srv-dev.notiref.app` | `/var/www/dev` | `notiref_dev` / `notiref_user_dev` |
 | ADMIN (notiref-admin) | `admin.notiref.app` | `/var/www/admin` | `notiref` / `notiref_user` (production) |
+| ADMIN-DEV (notiref-admin) | `admin-dev.notiref.app` | `/var/www/admin-dev` | `notiref_dev` / `notiref_user_dev` (development) |
 
 Deployment diagram: [diagrams/notiref-deployment.drawio](diagrams/notiref-deployment.drawio).
 
@@ -29,10 +30,10 @@ again whenever this repository or the settings change: what is already done is s
 
 At the end it prints the server IP and the SSH command (see [SSH](#ssh)). Then, once, in Cloudflare:
 1. **Origin certificate:** SSL/TLS → Origin Server → Create Certificate, hostnames
-   `*.notiref.app` and `notiref.app` (covers srv, srv-dev and admin). Save them as `secrets/origin.pem` and
+   `*.notiref.app` and `notiref.app` (covers srv, srv-dev, admin and admin-dev). Save them as `secrets/origin.pem` and
    `secrets/origin-key.pem` (git-ignored) and run `./deploy.sh` again. Until then Cloudflare
    answers 526.
-2. **DNS:** three A records, `srv`, `srv-dev` and `admin`, pointing to the IP, **Proxied** (orange cloud).
+2. **DNS:** four A records, `srv`, `srv-dev`, `admin` and `admin-dev`, pointing to the IP, **Proxied** (orange cloud).
    No AAAA records.
 3. **SSL/TLS:** encryption mode **Full (strict)**, Always Use HTTPS on, minimum TLS 1.2.
 
@@ -139,9 +140,9 @@ The only secret this repository stores is Nginx's Cloudflare origin certificate
 
 The stack creates the GitHub OIDC provider (`CreateGithubOidcProvider=true`; set `false` if the
 account already has one) and the role in the output `AdminDeployRoleArn`. Only the `production`
-environment of `AdminGithubRepo` (`mem212/notiref-admin`) can assume it, for one hour, to:
+and `development` environments of `AdminGithubRepo` (`mem212/notiref-admin`) can assume it, for one hour, to:
 upload/delete `s3://<bucket>/deploy/releases/admin/*`, write the SSM SecureString
-`/NOTIREF/ADMIN/ENV`, run `AWS-RunShellScript` on this instance only, and read the command result.
+`/NOTIREF/ADMIN/ENV` (and `deploy/releases/admin-dev/*`, `/NOTIREF/ADMIN_DEV/ENV` for admin-dev), run `AWS-RunShellScript` on this instance only, and read the command result.
 The workflow and its GitHub settings are documented in notiref-admin (`deploy/README.md`).
 
 ## Backups

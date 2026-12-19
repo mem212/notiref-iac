@@ -58,7 +58,7 @@ log "SSH allowed from: CloudShell VPC environment (security group notiref-clouds
 params=$(mktemp)
 trap 'rm -f "$params"' EXIT
 {
-  for k in Ec2InstanceType RootVolumeSize ProductionApiDomain DevelopmentApiDomain AdminDomain SsmParameterPrefix \
+  for k in Ec2InstanceType RootVolumeSize ProductionApiDomain DevelopmentApiDomain AdminDomain AdminDevDomain SsmParameterPrefix \
     BackupRetentionDays BudgetMonthlyUsd BudgetStopPercent CreateGithubOidcProvider AdminGithubRepo \
     AdminGithubSubjectPrefix; do
     jq -n --arg k "$k" --arg v "$(param "$k")" '{ParameterKey: $k, ParameterValue: $v}'

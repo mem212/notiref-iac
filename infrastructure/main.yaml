@@ -45,6 +45,11 @@ Parameters:
     Default: admin.notiref.app
     AllowedPattern: "^[a-z0-9.-]+$"
     Description: Admin app (notiref-admin), served from /var/www/admin.
+  AdminDevDomain:
+    Type: String
+    Default: admin-dev.notiref.app
+    AllowedPattern: "^[a-z0-9.-]+$"
+    Description: Admin app, development (notiref_dev database), served from /var/www/admin-dev.
   SsmParameterPrefix:
     Type: String
     Default: /NOTIREF
@@ -161,7 +166,7 @@ Resources:
     Properties:
       Name: !Sub ${SsmParameterPrefix}/STACK/CONFIG
       Type: String
-      Value: !Sub '{"AWS_REGION":"${AWS::Region}","SSM_PARAMETER_PREFIX":"${SsmParameterPrefix}","BACKUP_BUCKET":"${Bucket}","ALERT_TOPIC_ARN":"${AlertTopic}","PRODUCTION_API_DOMAIN":"${ProductionApiDomain}","DEVELOPMENT_API_DOMAIN":"${DevelopmentApiDomain}","ADMIN_DOMAIN":"${AdminDomain}"}'
+      Value: !Sub '{"AWS_REGION":"${AWS::Region}","SSM_PARAMETER_PREFIX":"${SsmParameterPrefix}","BACKUP_BUCKET":"${Bucket}","ALERT_TOPIC_ARN":"${AlertTopic}","PRODUCTION_API_DOMAIN":"${ProductionApiDomain}","DEVELOPMENT_API_DOMAIN":"${DevelopmentApiDomain}","ADMIN_DOMAIN":"${AdminDomain}","ADMIN_DEV_DOMAIN":"${AdminDevDomain}"}'
 
   InstanceRole:
     Type: AWS::IAM::Role
@@ -347,10 +352,13 @@ Resources:
             Condition:
               StringEquals:
                 token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                # GitHub environments "production" (admin.) and "development" (admin-dev.)
                 token.actions.githubusercontent.com:sub: !If
                   - HasAdminGithubSubjectPrefix
-                  - !Sub ${AdminGithubSubjectPrefix}:environment:production
-                  - !Sub repo:${AdminGithubRepo}:environment:production
+                  - - !Sub ${AdminGithubSubjectPrefix}:environment:production
+                    - !Sub ${AdminGithubSubjectPrefix}:environment:development
+                  - - !Sub repo:${AdminGithubRepo}:environment:production
+                    - !Sub repo:${AdminGithubRepo}:environment:development
       Policies:
         - PolicyName: admin-deploy
           PolicyDocument:
@@ -359,11 +367,15 @@ Resources:
               - Sid: Release
                 Effect: Allow
                 Action: [s3:PutObject, s3:DeleteObject]
-                Resource: !Sub ${Bucket.Arn}/deploy/releases/admin/*
+                Resource:
+                  - !Sub ${Bucket.Arn}/deploy/releases/admin/*
+                  - !Sub ${Bucket.Arn}/deploy/releases/admin-dev/*
               - Sid: EnvFile
                 Effect: Allow
                 Action: ssm:PutParameter
-                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SsmParameterPrefix}/ADMIN/ENV
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SsmParameterPrefix}/ADMIN/ENV
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SsmParameterPrefix}/ADMIN_DEV/ENV
               - Sid: RunOnInstance
                 Effect: Allow
                 Action: ssm:SendCommand

@@ -14,9 +14,9 @@ check() {
 check nginx systemctl is-active --quiet nginx
 check php-fpm systemctl is-active --quiet "$PHP_FPM_SERVICE"
 check postgresql runuser -u postgres -- pg_isready -q -h 127.0.0.1 -p 5432
-for e in production development admin; do
+for e in production development admin admin-dev; do
   env_resolve "$e"
-  name=api-$e; [[ $e == admin ]] && name="admin"
+  name=api-$e; [[ $e == admin* ]] && name="$e"
   if [[ -L "$APP_DIR/current" ]]; then check "$name" app_healthy "$e"; else show "$name" "not deployed yet"; fi
 done
 exit $rc
